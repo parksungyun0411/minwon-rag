@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -53,6 +54,12 @@ class MatrixConfig:
 
 def dense_path(index_dir: Path, alias: str) -> Path:
     return index_dir / f"dense__{alias}.npy"
+
+
+def corpus_fingerprint(model_name: str, docids: list[str], texts: list[str]) -> str:
+    """임베딩 파일이 지금 코퍼스·모델로 만든 것인지 가리는 해시."""
+    payload = json.dumps([model_name, docids, texts])
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
 class Components:
@@ -158,11 +165,17 @@ def build_indexes(
     )
     for alias in cfg.dense_aliases():
         path = dense_path(out, alias)
+        stamp = path.with_suffix(".sha256")
+        fingerprint = corpus_fingerprint(cfg.models[alias], docids, texts)
         if path.exists():
-            log(f"[index] {alias}: 기존 색인 사용 ({path})")
-            continue
+            if stamp.exists() and stamp.read_text(encoding="utf-8") == fingerprint:
+                log(f"[index] {alias}: 기존 색인 사용 ({path})")
+                continue
+            log(f"[index] {alias}: 기존 색인이 지금 코퍼스·모델의 것인지 확인되지 않아 다시 만듦")
+            path.unlink()  # 임베딩 도중 멈춰도 옛 벡터로 평가하지 않게 먼저 지운다
         log(f"[index] {alias}: {len(texts)}건 임베딩 ({cfg.models[alias]})")
         DenseIndex(docids, make_embedder(cfg.models[alias]).encode(texts)).save(path)
+        stamp.write_text(fingerprint, encoding="utf-8")
     if cfg.uses_lexical():
         if settings.lexical_backend == "opensearch":
             from minwon_rag.opensearch_backend import build_index

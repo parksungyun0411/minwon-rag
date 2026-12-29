@@ -143,6 +143,62 @@ def test_pipeline_end_to_end(tmp_path):
     assert len(rows) == 6
 
 
+def test_index_is_rebuilt_when_corpus_or_model_changes(tmp_path):
+    settings = Settings(data_dir=tmp_path)
+    built = []
+
+    class CountingEmbedder(HashEmbedder):
+        def encode(self, texts, batch_size=32):
+            built.append((self.name, len(texts)))
+            return super().encode(texts, batch_size)
+
+    def index(corpus, model="m1"):
+        cfg = MatrixConfig(configs=[{"name": "dense", "dense": "stub"}], models={"stub": model})
+        build_indexes(
+            cfg,
+            settings,
+            corpus,
+            lambda r: r["text"],
+            embedder_factory=CountingEmbedder,
+            log=lambda _: None,
+        )
+        return np.load(tmp_path / "index" / "dense__stub.npy")
+
+    old = [{"docid": "c1", "text": "등본 발급"}, {"docid": "c2", "text": "세금 신고"}]
+    first = index(old)
+    assert np.array_equal(index(old), first) and built == [("m1", 2)]  # 그대로면 다시 만들지 않는다
+
+    changed = [{"docid": "c1", "text": "등본 발급"}, {"docid": "c3", "text": "차량 이전"}]
+    assert not np.array_equal(index(changed), first)  # 건수는 같고 문서가 다름
+    index([changed[0], {"docid": "c3", "text": "차량 말소"}])  # id는 같고 본문이 다름
+    index(changed, model="m2")
+    assert built == [("m1", 2), ("m1", 2), ("m1", 2), ("m2", 2)]
+
+    (tmp_path / "index" / "dense__stub.sha256").unlink()  # 해시 없이 남은 예전 색인
+    index(changed, model="m2")
+    assert len(built) == 5
+
+
+def test_interrupted_rebuild_leaves_no_stale_vectors(tmp_path):
+    settings = Settings(data_dir=tmp_path)
+    cfg = MatrixConfig(configs=[{"name": "dense", "dense": "stub"}], models={"stub": "m1"})
+
+    class Broken(HashEmbedder):
+        def encode(self, texts, batch_size=32):
+            raise RuntimeError("중단")
+
+    def index(docid, factory):
+        corpus = [{"docid": docid, "text": docid}]
+        build_indexes(
+            cfg, settings, corpus, lambda r: r["text"], embedder_factory=factory, log=lambda _: None
+        )
+
+    index("c1", HashEmbedder)
+    with pytest.raises(RuntimeError):
+        index("c2", Broken)
+    assert not (tmp_path / "index" / "dense__stub.npy").exists()
+
+
 def test_matrix_config_validation(tmp_path):
     p = tmp_path / "m.yaml"
     p.write_text("models: {}\nconfigs:\n  - name: x\n    dense: nope\n", encoding="utf-8")
