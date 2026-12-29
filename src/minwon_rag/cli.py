@@ -156,9 +156,22 @@ def cmd_report(s: Settings, args: argparse.Namespace) -> None:
     order = [c["name"] for c in cfg.configs]
     print(render_matrix_report(rows, REPORTS, baseline=cfg.baseline, config_order=order))
     stats_path = RESULTS / "split_stats.json"
-    if stats_path.exists():
+    if not (s.golden_dir / "real" / "queries.jsonl").exists():
+        print(
+            f"[report] {s.golden_dir / 'real'} 골든셋이 없어 data.md 는 건너뜁니다 "
+            "(make collect, make split 뒤에 만들 수 있습니다)"
+        )
+    elif stats_path.exists():
         stats = json.loads(stats_path.read_text(encoding="utf-8"))
         print(render_data_report(stats, _goldens(s), REPORTS))
+
+
+def cmd_bootstrap(s: Settings, args: argparse.Namespace) -> None:
+    from minwon_rag.bootstrap import render_bootstrap_report
+    from minwon_rag.pipeline import MatrixConfig
+
+    rows = list(read_jsonl(RESULTS / "per_query.jsonl"))
+    print(render_bootstrap_report(rows, MatrixConfig.load(CONFIG_PATH), REPORTS, seed=s.seed))
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -182,6 +195,9 @@ def main(argv: list[str] | None = None) -> None:
     a.add_argument("--n", type=int, default=50)
     a.set_defaults(func=cmd_answers)
     sub.add_parser("report").set_defaults(func=cmd_report)
+    sub.add_parser("bootstrap", help="MRR·nDCG@10 차이의 부트스트랩 구간").set_defaults(
+        func=cmd_bootstrap
+    )
     args = p.parse_args(argv)
     args.func(Settings(), args)
 

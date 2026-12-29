@@ -4,7 +4,7 @@ RUN = uv run $(if $(wildcard .env),--env-file .env,)
 ANSWERS_N ?= 50
 SYNTH_N ?= 100
 
-.PHONY: setup test lint collect split synth index eval answers report
+.PHONY: setup test lint collect split synth index eval answers report bootstrap
 
 setup:
 	uv sync --extra models --extra llm
@@ -36,3 +36,6 @@ answers:  ## 답변 초안 표본 → results/answers.jsonl (rag-eval judge 입�
 
 report:  ## results/ → reports/*.md, *.png
 	$(RUN) minwon report
+
+bootstrap:  ## results/per_query.jsonl → reports/bootstrap.md (MRR·nDCG@10 차이의 95% 구간)
+	$(RUN) minwon bootstrap

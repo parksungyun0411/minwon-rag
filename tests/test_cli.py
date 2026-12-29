@@ -1,6 +1,8 @@
 """CLI: split → synth(가짜 LLM) → 데이터 보고서. 레코드는 테스트용 합성 값이다."""
 
 import json
+import shutil
+from pathlib import Path
 
 import rag_eval.llm
 from rag_eval import GoldenSet
@@ -67,3 +69,18 @@ def test_split_synth_report(tmp_path, monkeypatch):
     text = path.read_text(encoding="utf-8")
     assert "`real`" in text and "`synthetic`" in text
     assert "| `real` | 2 | 2 | 2 | 2 | 3 | 1 |" in text  # 관련 판정 3쌍 중 grade 1은 q1-c2 하나
+
+
+def test_report_without_golden_set_skips_data_report(tmp_path, monkeypatch, capsys):
+    """data/ 는 커밋하지 않으므로 새 복제본에는 골든셋이 없다."""
+    root = Path(__file__).parent.parent
+    (tmp_path / "configs").mkdir()
+    shutil.copy(root / "configs" / "matrix.yaml", tmp_path / "configs")
+    shutil.copytree(root / "results", tmp_path / "results", ignore=shutil.ignore_patterns("runs"))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("MINWON_DATA_DIR", str(tmp_path / "data"))
+
+    main(["report"])
+    assert (tmp_path / "reports" / "retrieval.md").exists()
+    assert not (tmp_path / "reports" / "data.md").exists()
+    assert "골든셋이 없어 data.md 는 건너뜁니다" in capsys.readouterr().out
