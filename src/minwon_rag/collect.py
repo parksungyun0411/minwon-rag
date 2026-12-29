@@ -11,14 +11,16 @@
   lawList[{fullName, lwrdNm, lwrdUrl}], subjList}
 - 응답 형식은 JSON (참고문서 "교환 데이터 표준: JSON").
 
-미확인 (키 발급 후 첫 호출에서 확인할 것)
-- 응답을 감싸는 키 ``resultList``/``resultData``/``lawList`` 는 참고문서의 응답 예시에서만 확인했다.
-  필드 표에는 이 래퍼 이름이 없다.
-- ``firstIndex`` 는 명세상 "페이지 번호"다. 레코드 오프셋일 가능성에 대비해, 새 레코드가 나오지 않는
-  페이지에서 멈추고 경고를 남긴다.
-- 게이트웨이 오류(인증키 오류·한도 초과)가 JSON이 아닌 XML로 올 수 있다. JSON 파싱에 실패하면
-  본문 앞부분을 담아 ``ApiError`` 를 낸다.
-- ``subjList`` 원소 구조는 예시가 null 이라 확인하지 못했다(필드 표의 subjectNo·subjectName·subjectCont로 추정).
+실제 수집(2026-10-26~27)에서 확인한 것
+- 응답을 감싸는 키 ``resultList``/``resultData``/``lawList`` 는 필드 표에 없고 참고문서의 응답 예시에만
+  있다. 항목 16,715건을 이 키로 읽었다.
+- ``firstIndex`` 는 명세대로 페이지 번호로 썼고, 목록 16,769건을 페이지 겹침 경고 없이 받았다. 연속 페이지가
+  절반 이상 겹치면 레코드 오프셋으로 보고 멈추는 방어 코드는 그대로 둔다.
+- 목록에 있던 54건은 항목 조회에서 '조회된 데이터가 없습니다'(E03)가 왔다.
+- ``subjList`` 원소는 필드 표대로 subjectNo·subjectName·subjectCont 를 가진다(값이 있는 항목 315건).
+
+게이트웨이 오류(인증키 오류·한도 초과)는 JSON이 아닌 XML로 올 수 있어, JSON 파싱에 실패하면 본문 앞부분을 담아
+``ApiError`` 를 낸다.
 """
 
 from __future__ import annotations
