@@ -96,11 +96,16 @@ def cmd_synth(s: Settings, args: argparse.Namespace) -> None:
 
 
 def _components(s: Settings):
-    from minwon_rag.pipeline import Components, MatrixConfig
+    from minwon_rag.pipeline import Components, MatrixConfig, stale_indexes
 
     cfg = MatrixConfig.load(CONFIG_PATH)
-    texts = {r["docid"]: doc_text(r) for r in _corpus(s)}
-    return cfg, Components(cfg, s, texts)
+    corpus = _corpus(s)
+    if stale := stale_indexes(cfg, s, corpus, doc_text):
+        raise SystemExit(
+            f"색인이 없거나 지금 코퍼스·모델로 만든 것이 아닙니다: {', '.join(p.name for p in stale)}. "
+            "make index 를 다시 실행하세요."
+        )
+    return cfg, Components(cfg, s, {r["docid"]: doc_text(r) for r in corpus})
 
 
 def cmd_index(s: Settings, args: argparse.Namespace) -> None:

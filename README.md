@@ -76,6 +76,8 @@ make report                   # reports/ 생성
 make bootstrap                # reports/bootstrap.md, results/per_query.jsonl 만 있으면 됨
 ```
 
+`make eval`과 `make answers`는 색인이 지금 코퍼스와 모델로 만든 것인지 해시로 확인하고, 다르면 멈추고 `make index`를 안내합니다. OpenSearch 색인은 이 확인을 하지 않습니다.
+
 ### LLM 키가 있을 때
 
 합성 질의 골든셋과 답변 초안 표본을 추가로 만듭니다. 두 골든셋의 비교와 LLM 판정은 `rag-eval-harness`의 `make golden-eval`이 이 저장소의 `eval`·`answers` 타깃을 불러 실행합니다.

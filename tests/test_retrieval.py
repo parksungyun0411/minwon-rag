@@ -11,7 +11,7 @@ from minwon_rag.config import Settings
 from minwon_rag.dense import DenseIndex
 from minwon_rag.fusion import HybridRetriever, RerankRetriever, rrf
 from minwon_rag.lexical import BM25Index, idf_value, whitespace_tokenizer
-from minwon_rag.pipeline import Components, MatrixConfig, build_indexes
+from minwon_rag.pipeline import Components, MatrixConfig, build_indexes, stale_indexes
 
 
 def test_bm25_hand_computed():
@@ -181,22 +181,60 @@ def test_index_is_rebuilt_when_corpus_or_model_changes(tmp_path):
 
 def test_interrupted_rebuild_leaves_no_stale_vectors(tmp_path):
     settings = Settings(data_dir=tmp_path)
-    cfg = MatrixConfig(configs=[{"name": "dense", "dense": "stub"}], models={"stub": "m1"})
+    cfg = MatrixConfig(
+        configs=[{"name": "x", "dense": "a", "lexical": True}, {"name": "y", "dense": "b"}],
+        models={"a": "m1", "b": "m2"},
+    )
 
     class Broken(HashEmbedder):
         def encode(self, texts, batch_size=32):
             raise RuntimeError("중단")
 
     def index(docid, factory):
-        corpus = [{"docid": docid, "text": docid}]
         build_indexes(
-            cfg, settings, corpus, lambda r: r["text"], embedder_factory=factory, log=lambda _: None
+            cfg,
+            settings,
+            [{"docid": docid, "text": docid}],
+            lambda r: r["text"],
+            embedder_factory=factory,
+            tokenizer=whitespace_tokenizer,
+            log=lambda _: None,
         )
 
     index("c1", HashEmbedder)
+    built = {p.name for p in (tmp_path / "index").iterdir()}
+    assert {"dense__a.npy", "dense__b.npy", "bm25.pkl"} <= built
     with pytest.raises(RuntimeError):
-        index("c2", Broken)
-    assert not (tmp_path / "index" / "dense__stub.npy").exists()
+        index("c2", Broken)  # 첫 모델에서 멈춰도 둘째 모델의 벡터와 BM25 까지 옛것이 남지 않는다
+    assert {p.name for p in (tmp_path / "index").iterdir()} <= {"docids.json"}
+
+
+def test_stale_indexes_lists_files_not_built_from_current_corpus_and_models(tmp_path):
+    settings = Settings(data_dir=tmp_path, lexical_backend="kiwi_bm25")
+    corpus = [{"docid": "c1", "text": "등본 발급"}, {"docid": "c2", "text": "세금 신고"}]
+
+    def cfg(model="m1"):
+        return MatrixConfig(
+            configs=[{"name": "h", "dense": "stub", "lexical": True}], models={"stub": model}
+        )
+
+    def stale(corpus, c=None):
+        return [p.name for p in stale_indexes(c or cfg(), settings, corpus, lambda r: r["text"])]
+
+    assert stale(corpus) == ["dense__stub.npy", "bm25.pkl"]  # 아직 색인이 없음
+    build_indexes(
+        cfg(),
+        settings,
+        corpus,
+        lambda r: r["text"],
+        embedder_factory=HashEmbedder,
+        tokenizer=whitespace_tokenizer,
+        log=lambda _: None,
+    )
+    assert stale(corpus) == []
+    changed = [corpus[0], {"docid": "c2", "text": "차량 이전"}]
+    assert stale(changed) == ["dense__stub.npy", "bm25.pkl"]
+    assert stale(corpus, cfg("m2")) == ["dense__stub.npy"]
 
 
 def test_matrix_config_validation(tmp_path):

@@ -57,9 +57,40 @@ def dense_path(index_dir: Path, alias: str) -> Path:
 
 
 def corpus_fingerprint(model_name: str, docids: list[str], texts: list[str]) -> str:
-    """임베딩 파일이 지금 코퍼스·모델로 만든 것인지 가리는 해시."""
+    """색인 파일이 지금 코퍼스·모델로 만든 것인지 가리는 해시."""
     payload = json.dumps([model_name, docids, texts])
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def index_fingerprints(
+    cfg: MatrixConfig,
+    settings: Settings,
+    corpus: list[dict[str, Any]],
+    text_of: Callable[[dict[str, Any]], str],
+) -> dict[Path, str]:
+    """설정이 쓰는 색인 파일 → 지금 코퍼스·모델의 해시. 색인 옆의 ``.sha256`` 과 견준다."""
+    docids = [r["docid"] for r in corpus]
+    texts = [text_of(r) for r in corpus]
+    models = {dense_path(settings.index_dir, a): cfg.models[a] for a in cfg.dense_aliases()}
+    if cfg.uses_lexical() and settings.lexical_backend != "opensearch":
+        models[settings.index_dir / "bm25.pkl"] = "kiwi_bm25"
+    return {path: corpus_fingerprint(name, docids, texts) for path, name in models.items()}
+
+
+def is_current(path: Path, fingerprint: str) -> bool:
+    stamp = path.with_suffix(".sha256")
+    return path.exists() and stamp.exists() and stamp.read_text(encoding="utf-8") == fingerprint
+
+
+def stale_indexes(
+    cfg: MatrixConfig,
+    settings: Settings,
+    corpus: list[dict[str, Any]],
+    text_of: Callable[[dict[str, Any]], str],
+) -> list[Path]:
+    """지금 코퍼스·모델로 만들었다고 확인되지 않는 색인 파일. OpenSearch 색인은 보지 않는다."""
+    expected = index_fingerprints(cfg, settings, corpus, text_of)
+    return [path for path, fingerprint in expected.items() if not is_current(path, fingerprint)]
 
 
 class Components:
@@ -159,23 +190,27 @@ def build_indexes(
     out.mkdir(parents=True, exist_ok=True)
     docids = [r["docid"] for r in corpus]
     texts = [text_of(r) for r in corpus]
+    fingerprints = index_fingerprints(cfg, settings, corpus, text_of)
+    # docids.json 을 바꾸기 전에 모두 지운다. 도중에 멈춰도 옛 색인으로 평가하지 않는다
+    for path, fingerprint in fingerprints.items():
+        if is_current(path, fingerprint):
+            continue
+        if path.exists():
+            log(f"[index] {path.name}: 지금 코퍼스·모델의 것인지 확인되지 않아 다시 만듦")
+        path.unlink(missing_ok=True)
+        path.with_suffix(".sha256").unlink(missing_ok=True)
     (out / "docids.json").write_text(json.dumps(docids), encoding="utf-8")
     make_embedder = embedder_factory or (
         lambda name: SentenceTransformerEmbedder(name, settings.device)
     )
     for alias in cfg.dense_aliases():
         path = dense_path(out, alias)
-        stamp = path.with_suffix(".sha256")
-        fingerprint = corpus_fingerprint(cfg.models[alias], docids, texts)
         if path.exists():
-            if stamp.exists() and stamp.read_text(encoding="utf-8") == fingerprint:
-                log(f"[index] {alias}: 기존 색인 사용 ({path})")
-                continue
-            log(f"[index] {alias}: 기존 색인이 지금 코퍼스·모델의 것인지 확인되지 않아 다시 만듦")
-            path.unlink()  # 임베딩 도중 멈춰도 옛 벡터로 평가하지 않게 먼저 지운다
+            log(f"[index] {alias}: 기존 색인 사용 ({path})")
+            continue
         log(f"[index] {alias}: {len(texts)}건 임베딩 ({cfg.models[alias]})")
         DenseIndex(docids, make_embedder(cfg.models[alias]).encode(texts)).save(path)
-        stamp.write_text(fingerprint, encoding="utf-8")
+        path.with_suffix(".sha256").write_text(fingerprints[path], encoding="utf-8")
     if cfg.uses_lexical():
         if settings.lexical_backend == "opensearch":
             from minwon_rag.opensearch_backend import build_index
@@ -184,5 +219,10 @@ def build_indexes(
             log(f"[index] OpenSearch {n}건")
         else:
             tok = tokenizer or KiwiTokenizer()
-            BM25Index().fit(docids, [tok(t) for t in texts]).save(out / "bm25.pkl")
+            path = out / "bm25.pkl"
+            stamp = path.with_suffix(".sha256")
+            # 매번 다시 만든다. 저장하다 멈춘 파일이 확인된 색인으로 남지 않게 해시를 먼저 지운다
+            stamp.unlink(missing_ok=True)
+            BM25Index().fit(docids, [tok(t) for t in texts]).save(path)
+            stamp.write_text(fingerprints[path], encoding="utf-8")
             log(f"[index] BM25 {len(docids)}건")

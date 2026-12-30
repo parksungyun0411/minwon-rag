@@ -4,6 +4,7 @@ import json
 import shutil
 from pathlib import Path
 
+import pytest
 import rag_eval.llm
 from rag_eval import GoldenSet
 from rag_eval.types import write_jsonl
@@ -84,3 +85,23 @@ def test_report_without_golden_set_skips_data_report(tmp_path, monkeypatch, caps
     assert (tmp_path / "reports" / "retrieval.md").exists()
     assert not (tmp_path / "reports" / "data.md").exists()
     assert "골든셋이 없어 data.md 는 건너뜁니다" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("cmd", ["eval", "answers"])
+def test_eval_stops_when_index_is_not_from_current_corpus(tmp_path, monkeypatch, cmd):
+    """make split 만 다시 하고 make index 를 빠뜨린 경우. 모델을 불러오기 전에 멈춘다."""
+    (tmp_path / "configs").mkdir()
+    (tmp_path / "configs" / "matrix.yaml").write_text(
+        "models: {}\nconfigs:\n  - name: bm25\n    lexical: true\n", encoding="utf-8"
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("MINWON_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setattr("minwon_rag.pipeline.KiwiTokenizer", lambda: str.split)
+    corpus = tmp_path / "data" / "processed" / "corpus.jsonl"
+    old = _rec("c1", "2024-01-01", "A", "가법", "제1조")
+    write_jsonl(corpus, [old])
+    main(["index"])
+    write_jsonl(corpus, [old, _rec("c2", "2024-02-01", "A", "가법", "제2조")])
+    with pytest.raises(SystemExit, match="make index"):
+        main([cmd])
+    assert not (tmp_path / "results").exists()
